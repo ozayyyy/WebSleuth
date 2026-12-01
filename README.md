@@ -6,7 +6,9 @@
 ![Tests](https://img.shields.io/badge/tests-39%20passing-brightgreen)
 ![Plugins](https://img.shields.io/badge/plugins-1831%2F1831-brightgreen)
 
-> **An independent Rust implementation, with Rust additions, inspired by upstream WhatWeb.** — a web fingerprinting scanner that identifies the technologies behind a website.
+> **An independent Rust implementation, with Rust additions, inspired by upstream WhatWeb.**
+
+WebSleuth is a web fingerprinting scanner that identifies what a website is running. Point it at a domain and it detects the web server, CMS, plugins, frameworks, and versions behind the site — useful for recon, security assessments, and keeping an inventory of your own websites. It scans many targets in parallel and reports results as brief text or JSON.
 
 Upstream target: **version 0.6.4** (Ruby, GPLv2) by Andrew Horton and Brendan Coles. This is **not** the upstream project and **not** a fork: the fingerprint engine is original Rust, the CLI is `clap`, HTTP is `reqwest` (async, rustls), matching uses the `regex` crate, and JSON output uses `serde_json`. The plugin data in `src/plugins.json` is transcribed from the upstream plugin files (see [How the plugins are ported](#how-the-plugins-are-ported)) as declarative data — no upstream Ruby code is copied or executed here.
 
@@ -44,9 +46,9 @@ A read-only reference copy of the upstream source is kept at `original/` for spe
 - **Country lookup** — built-in IpToCountry lookup from bundled data (211,762 rows merged to 113,246 ranges; IPv4 only, as upstream).
 - **CIDR / IP-range targets** — `192.168.0.0/24`, `192.168.0.1-254`, `192.168.0.1-192.168.0.254`, capped at 4,096 addresses.
 - **Parity output** — brief, verbose, JSON and XML logging in upstream shapes.
-- **Rust additions** — async parallel scanning (tokio, default 25 threads), `--json` stdout output, `--retries`, `--only-plugins`, safe data plugins (no Ruby eval), and a compiled regex cache. See [Comparison with upstream](#comparison-with-upstream).
+- **Rust additions** — async parallel scanning (tokio, default 25 threads), `--json` stdout output, `--retries`, `--only-plugins`, safe data plugins (no Ruby eval), and a compiled regex cache. See [Comparison with upstream WhatWeb](#comparison-with-upstream-whatweb).
 
-## Comparison with upstream
+## Comparison with upstream WhatWeb
 
 | Feature | Upstream | WebSleuth |
 |---|---|---|
@@ -57,9 +59,11 @@ A read-only reference copy of the upstream source is kept at `original/` for spe
 | Parallel scanning | Ruby threads (default 25) | Async tasks with tokio (default 25, `--max-threads`) |
 | Installation | Ruby interpreter plus gems | Single static binary, no runtime dependencies |
 
-## Build
+## Install
 
 ```sh
+cargo install --path .
+# or build from source:
 cargo build --release
 # binary: target/release/websleuth
 cargo test
@@ -186,3 +190,5 @@ Flag names and meanings match upstream. The default User-Agent matches upstream 
 ## Licence
 
 Licensed under GPL-2.0-or-later. See LICENSE.
+
+Using with an AI agent: see SKILL.md.

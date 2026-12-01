@@ -3,7 +3,10 @@ name = "websleuth"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
-description = "WebSleuth: web fingerprinting scanner (independent Rust implementation)"
+description = "Web fingerprint scanner in Rust: identify websites, plugins, and versions, with parallel scanning and JSON output. Inspired by WhatWeb."
+repository = "https://github.com/ozayyyy/WebSleuth"
+keywords = ["whatweb", "web-scanner", "fingerprinting", "recon", "cli"]
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "websleuth"
