@@ -8,6 +8,8 @@ repository = "https://github.com/ozayyyy/WebSleuth"
 keywords = ["whatweb", "web-scanner", "fingerprinting", "recon", "cli"]
 categories = ["command-line-utilities"]
 
+exclude = ["original/**", "target/**", "INTERNAL_NOTES.md", "COMMIT_PLAN.md", ".gitignore", "tools/"]
+
 [[bin]]
 name = "websleuth"
 path = "src/main.rs"
