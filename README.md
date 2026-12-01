@@ -1,7 +1,8 @@
 # WebSleuth
 
-![Rust](https://img.shields.io/badge/Rust-1.63%2B-orange?logo=rust)
-![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)
+[![Language: Rust](https://img.shields.io/badge/language-Rust-orange.svg)](https://www.rust-lang.org/)
+[![Licence: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE)
+[![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#platforms)
 ![Tests](https://img.shields.io/badge/tests-39%20passing-brightgreen)
 ![Plugins](https://img.shields.io/badge/plugins-1831%2F1831-brightgreen)
 
@@ -184,4 +185,4 @@ Flag names and meanings match upstream. The default User-Agent matches upstream 
 
 ## Licence
 
-GPL-2.0-or-later.
+Licensed under GPL-2.0-or-later. See LICENSE.
