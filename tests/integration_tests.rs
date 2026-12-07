@@ -257,3 +257,36 @@ fn version_flag() {
     let (stdout, _, _) = run(&["--version"]);
     assert!(stdout.contains("0.6.4"), "stdout was: {}", stdout);
 }
+
+#[test]
+fn readme_banner_block_equals_banner_file() {
+    // The README code block must be generated from src/banner.txt, never
+    // retyped: extract the first ```text fenced block and compare it
+    // byte-for-byte (trailing spaces included) with the banner file.
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let banner = std::fs::read_to_string(manifest.join("src/banner.txt")).unwrap();
+    let readme = std::fs::read_to_string(manifest.join("README.md")).unwrap();
+    let start = readme.find("```text\n").expect("README must contain a ```text banner block");
+    let body_start = start + "```text\n".len();
+    let end = readme[body_start..].find("\n```").expect("README banner block must close with ```");
+    let block = &readme[body_start..body_start + end];
+    assert_eq!(block, banner, "README banner block drifted from src/banner.txt");
+}
+
+#[test]
+fn verbose_scan_prints_banner_once_and_json_does_not() {
+    // Binary-level: -v prints the exact banner file as its first 7
+    // lines; --json prints no banner at all.
+    let base = start_server();
+    let bin = env!("CARGO_BIN_EXE_websleuth");
+    let out = Command::new(bin).args(["-v", &base]).output().unwrap();
+    assert!(out.status.success(), "verbose scan failed: {:?}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let banner = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/banner.txt")).unwrap();
+    let first7: String = stdout.lines().take(7).collect::<Vec<_>>().join("\n");
+    assert_eq!(first7, banner, "printed banner differs from src/banner.txt");
+    assert_eq!(stdout.matches("\u{2588}").count(), banner.matches("\u{2588}").count(), "banner must print exactly once");
+    let out2 = Command::new(bin).args(["--json", &base]).output().unwrap();
+    let json_out = String::from_utf8_lossy(&out2.stdout);
+    assert!(!json_out.contains("\u{2588}"), "JSON output must not contain the banner");
+}

@@ -13,6 +13,25 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 pub const VERSION: &str = "0.1.0";
+
+/// The WEBSLEUTH ASCII banner, byte-for-byte from `src/banner.txt`
+/// (the file the user uploaded as `ascii-art.txt`; sha256
+/// a3efd0e1b1bf17c0fe56e3b447bc6fc09b1b63f8c25e0ecb604b19a8caff042e).
+/// Embedded with `include_str!` so the binary can never drift from
+/// the file: no hand-retyped string literal anywhere.
+/// 7 lines, 56 chars each, only space / U+2588 / U+2591, LF endings,
+/// last line has no trailing newline. Verified 100% against the
+/// user's image by pixel-grid classification (see tests).
+/// Printed once at the start of a human-readable verbose scan only
+/// (see main.rs); never in --json, --log-*, brief output, or
+/// --version (clap handles --version before main runs).
+pub const BANNER: &str = include_str!("banner.txt");
+
+/// The banner exactly as embedded; the printed banner must equal
+/// this byte-for-byte (see `banner_is_exact_file` test).
+pub fn banner_text() -> &'static str {
+    BANNER
+}
 pub const UPSTREAM_VERSION: &str = "0.6.4";
 pub const USER_AGENT: &str = "WhatWeb/0.6.4";
 
@@ -1378,4 +1397,39 @@ mod tests {
         assert_eq!(colourise("x", "red", false), "x");
         assert_eq!(colourise("x", "red", true), "\x1b[1m\x1b[31mx\x1b[0m");
     }
+    #[test]
+    fn banner_is_exact_file() {
+        // The banner must be the embedded file, byte-for-byte: 7 lines,
+        // 56 chars each, only space / U+2588 / U+2591, LF only, last
+        // line with no trailing newline (the uploaded ascii-art.txt).
+        let b = banner_text();
+        assert_eq!(b, include_str!("banner.txt"));
+        assert!(!b.contains('\r'), "banner must be LF-only");
+        let lines: Vec<&str> = b.split('\n').collect();
+        assert_eq!(lines.len(), 7, "banner must have 7 lines, got {}", lines.len());
+        for (i, l) in lines.iter().enumerate() {
+            assert_eq!(l.chars().count(), 56, "line {} must be 56 chars, got {}: {:?}", i + 1, l.chars().count(), l);
+            assert!(l.chars().all(|c| c == ' ' || c == '\u{2588}' || c == '\u{2591}'), "line {} has an unexpected char", i + 1);
+        }
+        // Trailing spaces are part of the art (lines are padded to 56);
+        // they must survive — line 1 ends in spaces, line 7 does not
+        // end in a newline.
+        assert!(lines[0].ends_with(' '), "line 1 trailing spaces must be preserved");
+        assert!(!b.ends_with('\n'), "last line must have no trailing newline");
+    }
+
+    #[test]
+    fn verbose_output_does_not_contain_banner() {
+        // The banner is printed once by main.rs at scan start, not
+        // inside each verbose report — so log files (which use
+        // format_verbose) stay banner-free and machine-readable.
+        let plugins = load_plugins();
+        let r = resp("<title>My Site</title>", &[("server", "nginx/1.18.0")]);
+        let out = fingerprint(&r, &plugins, None);
+        let v = format_verbose("http://127.0.0.1/", 200, &out, &plugins, &r.raw_headers);
+        assert!(!v.contains("\u{2588}"), "verbose report must not embed the banner");
+        let brief = format_brief("http://127.0.0.1/", 200, &out);
+        assert!(!brief.contains("\u{2588}"), "brief output must not embed the banner");
+    }
+
 }

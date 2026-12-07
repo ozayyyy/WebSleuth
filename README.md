@@ -1,5 +1,15 @@
 # WebSleuth
 
+```text
+█   █ █████ ████   ████ █     █████ █   █ █████ █   █   
+█░  █░█░░░░░█░░░█ █ ░░░░█░    █░░░░░█░  █░ ░█░░░█░  █░  
+█░█ █░████░░████░░ ███░░█░░   ████░░█░░ █░░ █░░░█████░░ 
+██░██░█░░░░ █░░░█ ░ ░░█ █░░   █░░░░ █░░ █░░ █░░ █░░░█░░ 
+█░░ █░█████░████░░████░░█████ █████░ ███ ░░ █░░ █░░░█░░ 
+ ░░░ ░░░░░░░ ░░░░ ░░░░░ ░░░░░░ ░░░░░  ░░░ ░  ░░  ░░  ░░ 
+  ░   ░ ░░░░░ ░░░░  ░░░░  ░░░░░ ░░░░░  ░░░    ░   ░   ░ 
+```
+
 [![Language: Rust](https://img.shields.io/badge/language-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Licence: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#platforms)

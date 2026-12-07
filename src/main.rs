@@ -655,6 +655,19 @@ async fn main() {
         }
     }
 
+    // Banner: printed once at the start of a human-readable verbose
+    // scan only. Never in brief output, --json, log files, or
+    // --version (clap handles --version before main runs, so the
+    // banner cannot appear there). Verbose was explicitly asked for,
+    // so it prints even when stdout is piped; brief/JSON stay
+    // machine-readable. The banner is the exact src/banner.txt file
+    // via include_str! (see BANNER in lib.rs) — println! only adds
+    // the final newline the file lacks on its last line.
+    if cli.verbose > 0 && !cli.json && !cli.quiet {
+        println!("{}", BANNER);
+        println!();
+    }
+
     // --- Parallel scan ---
     let sem = Arc::new(Semaphore::new(cli.max_threads.max(1)));
     let mut handles = Vec::new();
