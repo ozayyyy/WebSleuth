@@ -99,6 +99,9 @@ struct Cli {
     /// Control whether colour is used. WHEN may be never, always, or auto.
     #[arg(long = "colour", alias = "color", default_value = "auto")]
     colour: String,
+    /// Disable colour output (same as --colour never).
+    #[arg(long = "no-color", alias = "no-colour")]
+    no_color: bool,
     /// Do not display brief logging to STDOUT.
     #[arg(short = 'q', long = "quiet")]
     quiet: bool,
@@ -178,9 +181,10 @@ async fn resolve_ip(url: &str) -> Option<String> {
     if host.parse::<std::net::IpAddr>().is_ok() {
         return Some(host.to_string());
     }
-    let addrs = tokio::net::lookup_host((host, parsed.port_or_known_default()?)).await.ok()?;
-    let result = addrs.into_iter().next().map(|a| a.ip().to_string());
-    result
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, parsed.port_or_known_default()?)).await.ok()?.collect();
+    // Upstream Ruby (Resolv.getaddress) returns the IPv4 address on
+    // dual-stack hosts; prefer IPv4 so IP/Country match upstream.
+    prefer_ipv4(&addrs).map(|ip| ip.to_string())
 }
 
 async fn fetch_once(cfg: &ScanConfig, url: &str) -> Result<Response, String> {
@@ -710,7 +714,11 @@ async fn main() {
         }
         if !cli.quiet && !cli.json {
             if cli.verbose > 0 {
-                println!("{}", format_verbose(&resp.url, resp.status, &results, &plugins, &resp.raw_headers));
+                // Colour only on stdout, only in verbose mode: upstream
+                // colours verbose output when stdout is a TTY and
+                // --colour is auto/always. Log files stay plain.
+                let colour = if cli.no_color { false } else { use_colour(&cli.colour) };
+                println!("{}", format_verbose_coloured(&resp.url, resp.status, &results, &plugins, &resp.raw_headers, colour));
             } else {
                 println!("{}", format_brief(&resp.url, resp.status, &results));
             }

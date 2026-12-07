@@ -455,6 +455,27 @@ fn builtin_results(resp: &Response) -> BTreeMap<String, Vec<PluginResult>> {
     if let Some(loc) = resp.header("location") {
         out.insert("RedirectLocation".to_string(), vec![PluginResult { string: vec![loc.to_string()], ..Default::default() }]);
     }
+    // X-Frame-Options (upstream plugins/x-frame-options.rb, passive):
+    // the header value itself, e.g. DENY.
+    if let Some(xfo) = resp.header("x-frame-options") {
+        let v = xfo.trim().to_string();
+        if !v.is_empty() {
+            out.insert("X-Frame-Options".to_string(), vec![PluginResult { string: vec![v], ..Default::default() }]);
+        }
+    }
+    // UncommonHeaders (upstream plugins/uncommon-headers.rb v0.3,
+    // passive): every header NOT in upstream's normal-headers blacklist,
+    // in wire order, comma-joined into one string. Headers with their own
+    // plugin (server, x-powered-by, x-aspnet-version, x-frame-options,
+    // strict-transport-security, ...) are in the blacklist and excluded.
+    let uncommon = uncommon_headers(resp);
+    if !uncommon.is_empty() {
+        out.insert("UncommonHeaders".to_string(), vec![PluginResult {
+            name: Some("headers".to_string()),
+            string: vec![uncommon.join(",")],
+            ..Default::default()
+        }]);
+    }
     // Email: addresses found in the body (upstream plugins/email.rb).
     if let Ok(re) = Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}") {
         let mut emails: Vec<String> = re.find_iter(&resp.body).map(|m| m.as_str().to_string()).collect();
@@ -465,6 +486,104 @@ fn builtin_results(resp: &Response) -> BTreeMap<String, Vec<PluginResult>> {
         }
     }
     out
+}
+
+/// Headers upstream's UncommonHeaders plugin (v0.3) treats as normal /
+/// common and therefore does NOT report. Transcribed verbatim from
+/// `original/plugins/uncommon-headers.rb` (`normal_headers`).
+pub const UNCOMMON_HEADERS_NORMAL: &[&str] = &[
+    "accept-ranges", "age", "allow", "cache-control", "cachecontrol",
+    "connection", "content-disposition", "content-encoding", "content-language",
+    "content-length", "content-location", "content-md5", "content-range",
+    "content-type", "date", "etag", "expires", "host", "last-modified",
+    "location", "mime-version", "p3p", "pragma", "proxy-authenticate",
+    "refresh", "server", "set-cookie", "status", "strict-transport-security",
+    "trailer", "transfer-encoding", "vary", "via", "warning",
+    "www-authenticate", "x-aspnet-version", "x-cache", "x-cache-lookup",
+    "x-pad", "x-powered-by", "x-runtime", "x-ua-compatible",
+    "x-frame-options", "x-xss-protection", "x-pingback", "keep-alive",
+];
+
+/// Uncommon header names for a response, in wire order (from
+/// `raw_headers`, falling back to sorted header names when there is no
+/// raw header block, e.g. in tests), deduplicated, lower-cased.
+pub fn uncommon_headers(resp: &Response) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |name: &str, out: &mut Vec<String>| {
+        let n = name.trim().to_lowercase();
+        if !n.is_empty() && !UNCOMMON_HEADERS_NORMAL.contains(&n.as_str()) && !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    let mut saw_any = false;
+    for line in resp.raw_headers.lines() {
+        if let Some((name, _)) = line.split_once(':') {
+            saw_any = true;
+            push(name, &mut out);
+        }
+    }
+    if !saw_any {
+        let mut names: Vec<&String> = resp.headers.keys().collect();
+        names.sort();
+        for n in names {
+            push(n, &mut out);
+        }
+    }
+    out
+}
+
+/// Prefer an IPv4 address when a host resolves to both IPv4 and IPv6.
+/// Upstream Ruby (`Resolv.getaddress` in `original/lib/target.rb`)
+/// returns the IPv4 address on dual-stack hosts — WhatWeb reported
+/// 172.67.141.47 for cineby.tech while a plain first-result lookup
+/// returned the IPv6 address 2606:4700:3037::6815:91c — so the IP (and
+/// therefore the IPv4-only Country lookup) must prefer IPv4, as
+/// upstream does. IPv6-only hosts still return their IPv6 address.
+pub fn prefer_ipv4(addrs: &[std::net::SocketAddr]) -> Option<std::net::IpAddr> {
+    addrs.iter().map(|a| a.ip()).find(|ip| ip.is_ipv4())
+        .or_else(|| addrs.first().map(|a| a.ip()))
+}
+
+/// Colour handling, mirroring upstream `original/lib/colour.rb` and
+/// `original/lib/logging/verbose.rb`: `--colour` may be `never`,
+/// `always`, or `auto` (default). `auto` colours only when stdout is a
+/// TTY. The standard `NO_COLOR` variable also disables colour in
+/// `auto` mode (upstream has no NO_COLOR support; this is the
+/// least-surprising way to keep piped / `--no-color` output plain).
+/// `--no-color` is handled in main.rs by forcing `never`.
+pub fn use_colour(mode: &str) -> bool {
+    match mode {
+        "always" => true,
+        "never" => false,
+        _ => {
+            use std::io::IsTerminal;
+            std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+        }
+    }
+}
+
+/// One colour step from upstream `colour.rb`. Codes are the exact
+/// sequences upstream uses (bold + colour, or plain colour for the
+/// `dark_*` variants; `white` is bold only, `grey` is reset).
+pub fn colourise(text: &str, colour: &str, enabled: bool) -> String {
+    if !enabled {
+        return text.to_string();
+    }
+    let code = match colour {
+        "red" => "\x1b[1m\x1b[31m",
+        "green" => "\x1b[1m\x1b[32m",
+        "dark_green" => "\x1b[32m",
+        "yellow" => "\x1b[1m\x1b[33m",
+        "blue" => "\x1b[1m\x1b[34m",
+        "dark_blue" => "\x1b[34m",
+        "magenta" => "\x1b[1m\x1b[35m",
+        "cyan" => "\x1b[1m\x1b[36m",
+        "dark_cyan" => "\x1b[36m",
+        "white" => "\x1b[1m",
+        "grey" => "\x1b[0m\x1b[22m",
+        _ => "",
+    };
+    format!("{}{}\x1b[0m", code, text)
 }
 
 /// Run all (selected) plugins against one response.
@@ -593,13 +712,25 @@ pub fn format_brief(url: &str, status: u16, results: &BTreeMap<String, Vec<Plugi
 }
 
 /// Verbose output, following upstream logging/verbose.rb layout.
+/// Plain (no colour) — used for log files and tests.
 pub fn format_verbose(url: &str, status: u16, results: &BTreeMap<String, Vec<PluginResult>>, plugins: &[Plugin], raw_headers: &str) -> String {
+    format_verbose_coloured(url, status, results, plugins, raw_headers, false)
+}
+
+/// Verbose output with upstream's colour scheme (see
+/// `original/lib/logging/verbose.rb` and `original/lib/colour.rb`):
+/// blue report URL, yellow title, red country, white (bold) plugin
+/// names, cyan string values, green versions, red OS, magenta modules.
+/// Only used for stdout; log files and JSON/brief output stay plain.
+/// When `colour` is false the output is byte-identical to
+/// `format_verbose`.
+pub fn format_verbose_coloured(url: &str, status: u16, results: &BTreeMap<String, Vec<PluginResult>>, plugins: &[Plugin], raw_headers: &str, colour: bool) -> String {
     let mut lines: Vec<String> = Vec::new();
     let title = results.get("Title").map(|r| aggregate(r).string).unwrap_or_else(|| "<None>".to_string());
     let ip = results.get("IP").map(|r| aggregate(r).string).unwrap_or_else(|| "<Unknown>".to_string());
-    lines.push(format!("WebSleuth report for {}", url));
+    lines.push(format!("WebSleuth report for {}", colourise(url, "blue", colour)));
     lines.push(format!("Status    : {} {}", status, http_status_text(status)));
-    lines.push(format!("Title     : {}", title));
+    lines.push(format!("Title     : {}", colourise(&title, "yellow", colour)));
     lines.push(format!("IP        : {}", ip));
     // Upstream verbose.rb: Country line is "Name, CODE" from the Country
     // plugin results, "<Unknown>" when there is none.
@@ -607,15 +738,18 @@ pub fn format_verbose(url: &str, status: u16, results: &BTreeMap<String, Vec<Plu
         let agg = aggregate(r);
         if agg.module.is_empty() { agg.string } else { format!("{}, {}", agg.string, agg.module) }
     }).unwrap_or_else(|| "<Unknown>".to_string());
-    lines.push(format!("Country   : {}", country));
+    lines.push(format!("Country   : {}", colourise(&country, "red", colour)));
     lines.push(String::new());
     let summary: Vec<String> = results.iter()
         .filter(|(n, _)| *n != "Title" && *n != "IP" && *n != "Country")
         .map(|(n, r)| {
             let agg = aggregate(r);
-            let mut p = n.clone();
-            if !agg.version.is_empty() { p.push_str(&format!("[{}]", agg.version)); }
-            if !agg.string.is_empty() { p.push_str(&format!("[{}]", agg.string)); }
+            let mut p = colourise(n, "white", colour);
+            if !agg.version.is_empty() { p.push_str(&format!("[{}]", colourise(&agg.version, "green", colour))); }
+            if !agg.string.is_empty() {
+                let string_colour = if n == "HTTPServer" { "cyan" } else { "grey" };
+                p.push_str(&format!("[{}]", colourise(&agg.string, string_colour, colour)));
+            }
             p
         }).collect();
     lines.push(format!("Summary   : {}", summary.join(", ")));
@@ -625,7 +759,7 @@ pub fn format_verbose(url: &str, status: u16, results: &BTreeMap<String, Vec<Plu
         if name == "Title" || name == "IP" || name == "Country" {
             continue;
         }
-        lines.push(format!("[ {} ]", name));
+        lines.push(format!("[ {} ]", colourise(name, "white", colour)));
         if let Some(p) = plugins.iter().find(|p| &p.name == name) {
             if let Some(d) = &p.description {
                 lines.push(format!("\t{}", d));
@@ -641,12 +775,12 @@ pub fn format_verbose(url: &str, status: u16, results: &BTreeMap<String, Vec<Plu
         if agg.certainty < 100 {
             lines.push(format!("\tCertainty    : {}", certainty_to_words(agg.certainty)));
         }
-        if !agg.version.is_empty() { lines.push(format!("\tVersion      : {}", agg.version)); }
-        if !agg.os.is_empty() { lines.push(format!("\tOS           : {}", agg.os)); }
-        if !agg.string.is_empty() { lines.push(format!("\tString       : {}", agg.string)); }
-        if !agg.account.is_empty() { lines.push(format!("\tAccount      : {}", agg.account)); }
-        if !agg.module.is_empty() { lines.push(format!("\tModule       : {}", agg.module)); }
-        if !agg.filepath.is_empty() { lines.push(format!("\tFilepath     : {}", agg.filepath)); }
+        if !agg.version.is_empty() { lines.push(format!("\tVersion      : {}", colourise(&agg.version, "green", colour))); }
+        if !agg.os.is_empty() { lines.push(format!("\tOS           : {}", colourise(&agg.os, "red", colour))); }
+        if !agg.string.is_empty() { lines.push(format!("\tString       : {}", colourise(&agg.string, "cyan", colour))); }
+        if !agg.account.is_empty() { lines.push(format!("\tAccount      : {}", colourise(&agg.account, "cyan", colour))); }
+        if !agg.module.is_empty() { lines.push(format!("\tModule       : {}", colourise(&agg.module, "magenta", colour))); }
+        if !agg.filepath.is_empty() { lines.push(format!("\tFilepath     : {}", colourise(&agg.filepath, "dark_green", colour))); }
         lines.push(String::new());
     }
     lines.push("HTTP Headers:".to_string());
@@ -1094,5 +1228,154 @@ mod tests {
         assert_eq!(certainty_to_words(25), "maybe");
         assert_eq!(certainty_to_words(75), "probably");
         assert_eq!(certainty_to_words(100), "certain");
+    }
+
+    /// The cineby.tech header set from the user's 2026-12-07 side-by-side
+    /// run, as WhatWeb saw it (IPv4 Cloudflare edge; no server-timing
+    /// header in that response — see the server-timing test below).
+    fn cineby_headers() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("date", "Mon, 07 Dec 2026 10:42:43 GMT"),
+            ("content-type", "text/html; charset=utf-8"),
+            ("transfer-encoding", "chunked"),
+            ("connection", "close"),
+            ("x-frame-options", "DENY"),
+            ("report-to", "{\"group\":\"cf-nel\",\"max_age\":604800}"),
+            ("nel", "{\"report_to\":\"cf-nel\",\"success_fraction\":0.0,\"max_age\":604800}"),
+            ("access-control-allow-origin", "*"),
+            ("cache-control", "public, max-age=0, must-revalidate"),
+            ("x-content-type-options", "nosniff"),
+            ("content-security-policy", "default-src 'self'"),
+            ("cross-origin-opener-policy", "same-origin-allow-popups"),
+            ("cross-origin-resource-policy", "cross-origin"),
+            ("permissions-policy", "accelerometer=()"),
+            ("referrer-policy", "strict-origin-when-cross-origin"),
+            ("vary", "accept-encoding"),
+            ("server", "cloudflare"),
+            ("cf-cache-status", "DYNAMIC"),
+            ("content-encoding", "gzip"),
+            ("cf-ray", "a662ece00dee35d4-KHI"),
+            ("alt-svc", "h3=\":443\"; ma=86400"),
+        ]
+    }
+
+    fn cineby_raw_headers() -> String {
+        cineby_headers().iter()
+            .map(|(k, v)| format!("{}: {}\r\n", k, v))
+            .collect()
+    }
+
+    fn cineby_resp() -> Response {
+        let mut h = HashMap::new();
+        for (k, v) in cineby_headers() {
+            h.insert(k.to_lowercase(), v.to_string());
+        }
+        Response::new(
+            "https://cineby.tech/".to_string(), 200, h, cineby_raw_headers(),
+            "<!DOCTYPE html><html><head><title>Cineby - Watch Free Movies &amp; TV Shows Online</title><meta name=\"author\" content=\"Cineby\"></head><body><a href=\"mailto:contact@cineby.tech\">mail</a></body></html>".to_string(),
+            Some("172.67.141.47".to_string()),
+        )
+    }
+
+    #[test]
+    fn uncommon_headers_and_x_frame_options_cineby() {
+        // WhatWeb's summary for cineby.tech:
+        // UncommonHeaders[report-to,nel,access-control-allow-origin,
+        // x-content-type-options,content-security-policy,
+        // cross-origin-opener-policy,cross-origin-resource-policy,
+        // permissions-policy,referrer-policy,cf-cache-status,cf-ray,alt-svc],
+        // X-Frame-Options[DENY] — WebSleuth reported neither before this fix.
+        let plugins = load_plugins();
+        let r = cineby_resp();
+        let out = fingerprint(&r, &plugins, None);
+        let agg = aggregate(&out["UncommonHeaders"]);
+        assert_eq!(agg.string, "report-to,nel,access-control-allow-origin,x-content-type-options,content-security-policy,cross-origin-opener-policy,cross-origin-resource-policy,permissions-policy,referrer-policy,cf-cache-status,cf-ray,alt-svc", "got {}", agg.string);
+        assert_eq!(aggregate(&out["X-Frame-Options"]).string, "DENY");
+        let brief = format_brief("https://cineby.tech/", 200, &out);
+        assert!(brief.contains("UncommonHeaders[report-to,nel,access-control-allow-origin,x-content-type-options,content-security-policy,cross-origin-opener-policy,cross-origin-resource-policy,permissions-policy,referrer-policy,cf-cache-status,cf-ray,alt-svc]"), "got {}", brief);
+        assert!(brief.contains("X-Frame-Options[DENY]"), "got {}", brief);
+        // Summary order: alphabetical, so UncommonHeaders then X-Frame-Options, after Script.
+        let uh = brief.find("UncommonHeaders").unwrap();
+        let xfo = brief.find("X-Frame-Options").unwrap();
+        assert!(uh < xfo, "got {}", brief);
+    }
+
+    #[test]
+    fn uncommon_headers_excludes_standard_headers() {
+        // server, x-powered-by, strict-transport-security, content-type,
+        // x-frame-options and friends have their own plugins / are in
+        // upstream's blacklist, so they must never appear as uncommon.
+        // server-timing is NOT in the blacklist, so it IS reported when
+        // present (WebSleuth's IPv6 edge response had it twice; WhatWeb's
+        // IPv4 edge response had no server-timing header at all, which is
+        // why its summary did not list it).
+        let mut h = HashMap::new();
+        for (k, v) in [
+            ("server", "cloudflare"), ("x-powered-by", "PHP/8.1"),
+            ("strict-transport-security", "max-age=63072000"),
+            ("content-type", "text/html"), ("x-frame-options", "DENY"),
+            ("server-timing", "cfCacheStatus;desc=\"DYNAMIC\""),
+            ("server-timing-2", "x"),
+            ("x-custom-thing", "1"),
+        ] {
+            h.insert(k.to_string(), v.to_string());
+        }
+        let r = Response::new("http://127.0.0.1/".to_string(), 200, h,
+            "Server: cloudflare\r\nX-Powered-By: PHP/8.1\r\nStrict-Transport-Security: max-age=63072000\r\nContent-Type: text/html\r\nX-Frame-Options: DENY\r\nServer-Timing: cfCacheStatus;desc=\"DYNAMIC\"\r\nServer-Timing: cfEdge;dur=8\r\nX-Custom-Thing: 1\r\n".to_string(),
+            String::new(), Some("127.0.0.1".to_string()));
+        let out = fingerprint(&r, &load_plugins(), None);
+        assert_eq!(aggregate(&out["UncommonHeaders"]).string, "server-timing,x-custom-thing");
+        assert_eq!(aggregate(&out["X-Frame-Options"]).string, "DENY");
+    }
+
+    #[test]
+    fn uncommon_headers_absent_when_all_standard() {
+        let r = resp("", &[("server", "nginx/1.18.0"), ("content-type", "text/html")]);
+        let out = fingerprint(&r, &load_plugins(), None);
+        assert!(!out.contains_key("UncommonHeaders"), "got {:?}", out.keys().collect::<Vec<_>>());
+        assert!(!out.contains_key("X-Frame-Options"));
+    }
+
+    #[test]
+    fn prefer_ipv4_on_dual_stack() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+        let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(172, 67, 141, 47)), 443);
+        let v6 = SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x3037, 0, 0, 0, 0x6815, 0x091c)), 443);
+        // IPv6 first in the list, IPv4 must still win (upstream behaviour).
+        assert_eq!(prefer_ipv4(&[v6, v4]), Some(IpAddr::V4(Ipv4Addr::new(172, 67, 141, 47))));
+        assert_eq!(prefer_ipv4(&[v4, v6]), Some(IpAddr::V4(Ipv4Addr::new(172, 67, 141, 47))));
+        assert_eq!(prefer_ipv4(&[v6]), Some(v6.ip()));
+        assert_eq!(prefer_ipv4(&[]), None);
+    }
+
+    #[test]
+    fn verbose_colour_matches_upstream_scheme() {
+        let plugins = load_plugins();
+        let r = cineby_resp();
+        let out = fingerprint(&r, &plugins, None);
+        let coloured = format_verbose_coloured("https://cineby.tech/", 200, &out, &plugins, &r.raw_headers, true);
+        // Blue URL, yellow title, red country, white plugin names, cyan strings.
+        assert!(coloured.contains("\x1b[1m\x1b[34mhttps://cineby.tech/\x1b[0m"), "got {}", coloured);
+        assert!(coloured.contains("\x1b[1m\x1b[33mCineby"), "got {}", coloured);
+        // Country for 172.67.141.47 per the bundled upstream-0.6.4
+        // IpToCountry.csv is UNITED STATES, US (range
+        // 2889875456-2890399743, ARIN). The user's installed WhatWeb
+        // reported RESERVED, ZZ for the same IP — its bundled database
+        // is older than 0.6.4's and has no entry for that Cloudflare
+        // range. The IP now matches WhatWeb; the country follows the
+        // ported 0.6.4 database, which is the correct one for this port.
+        assert!(coloured.contains("\x1b[1m\x1b[31mUNITED STATES, US\x1b[0m"), "got {}", coloured);
+        assert!(coloured.contains("\x1b[1mUncommonHeaders\x1b[0m"), "got {}", coloured);
+        assert!(coloured.contains("\x1b[1m\x1b[36mDENY\x1b[0m"), "got {}", coloured);
+        // Plain output has no escape bytes at all.
+        let plain = format_verbose("https://cineby.tech/", 200, &out, &plugins, &r.raw_headers);
+        assert!(!plain.contains('\x1b'), "plain output must have no colour codes");
+        // Stripping the codes from the coloured output gives the plain output.
+        assert_eq!(coloured.replace("\x1b[1m\x1b[34m", "").replace("\x1b[1m\x1b[33m", "").replace("\x1b[1m\x1b[32m", "").replace("\x1b[1m\x1b[31m", "").replace("\x1b[1m\x1b[35m", "").replace("\x1b[1m\x1b[36m", "").replace("\x1b[32m", "").replace("\x1b[1m", "").replace("\x1b[0m\x1b[22m", "").replace("\x1b[0m", ""), plain);
+        // Colour switches.
+        assert!(!use_colour("never"));
+        assert!(use_colour("always"));
+        assert_eq!(colourise("x", "red", false), "x");
+        assert_eq!(colourise("x", "red", true), "\x1b[1m\x1b[31mx\x1b[0m");
     }
 }
